@@ -3,12 +3,14 @@
 
 from google import genai
 from google.genai import types
+from google.genai.errors import ClientError, ServerError
 import json
 import logging
 from typing import List, Dict, Optional
 from pathlib import Path
 
 from config import settings
+from utils.retry import retry_with_backoff
 
 logger = logging.getLogger(__name__)
 
@@ -28,17 +30,26 @@ class GeminiClient:
             logger.error(f"❌ Failed to initialize Gemini client: {e}")
             raise
     
+    @retry_with_backoff(
+        max_retries=2,
+        initial_delay=1.0,
+        exceptions=(ServerError, ConnectionError, TimeoutError)
+    )
     async def parse_receipt(self, image_bytes: bytes, mime_type: str = "image/jpeg") -> List[Dict]:
         """
         Parse receipt/bill image to extract grocery items
-        
+
         Args:
             image_bytes: Image bytes from uploaded receipt
             mime_type: Image MIME type (image/jpeg, image/png, etc.)
-            
+
         Returns:
             List of detected items with name, quantity, unit, confidence
-            
+
+        Raises:
+            ClientError: If request is invalid (4xx errors)
+            ServerError: If Gemini API is unavailable (5xx errors)
+
         Example:
             [
                 {"name": "tomatoes", "quantity": 2.0, "unit": "kg", "confidence": 0.95},
@@ -159,6 +170,11 @@ If you cannot read the receipt clearly, return an empty array: []
             logger.error(f"Error parsing receipt: {e}")
             return []
     
+    @retry_with_backoff(
+        max_retries=2,
+        initial_delay=1.0,
+        exceptions=(ServerError, ConnectionError, TimeoutError)
+    )
     async def generate_recipe(
         self,
         available_items: List[str],

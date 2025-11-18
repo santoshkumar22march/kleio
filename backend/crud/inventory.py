@@ -16,82 +16,99 @@ logger = logging.getLogger(__name__)
 
 
 def create_inventory_item(
-    db: Session, 
-    firebase_uid: str, 
+    db: Session,
+    firebase_uid: str,
     item_data: InventoryCreate
 ) -> Inventory:
     """
     Create a new inventory item OR update existing one
-    
+
     If an active item with the same name already exists, updates the quantity.
     Otherwise, creates a new item.
-    
+
     Args:
         db: Database session
         firebase_uid: User's Firebase UID
         item_data: Inventory item data
-        
+
     Returns:
         Inventory: Created or updated inventory item
+
+    Raises:
+        Exception: If database operation fails
     """
-    # Check if item already exists (active status, same name)
-    existing_item = db.query(Inventory).filter(
-        and_(
-            Inventory.firebase_uid == firebase_uid,
-            Inventory.item_name.ilike(item_data.item_name),  # Case-insensitive match
-            Inventory.status == ItemStatus.ACTIVE
-        )
-    ).first()
-    
-    if existing_item:
-        # Update existing item - add quantities
-        existing_item.quantity += item_data.quantity
-        
-        # Update expiry date if new one is provided and is sooner
-        if item_data.expiry_date:
-            if not existing_item.expiry_date or item_data.expiry_date < existing_item.expiry_date:
-                existing_item.expiry_date = item_data.expiry_date
-        
-        db.commit()
-        db.refresh(existing_item)
-        
-        # Log this purchase for pattern analysis
-        create_purchase_log(
-            db=db,
-            firebase_uid=firebase_uid,
-            item_name=existing_item.item_name,
-            category=existing_item.category,
-            quantity=float(item_data.quantity),
-            unit=existing_item.unit,
-            inventory_id=existing_item.id
-        )
-        
-        logger.info(f"Updated inventory item: {existing_item.item_name} (new qty: {existing_item.quantity}{existing_item.unit}) for user {firebase_uid}")
-        return existing_item
-    else:
-        # Create new item
-        new_item = Inventory(
-            firebase_uid=firebase_uid,
-            **item_data.model_dump()
-        )
-        
-        db.add(new_item)
-        db.commit()
-        db.refresh(new_item)
-        
-        # Log this purchase for pattern analysis
-        create_purchase_log(
-            db=db,
-            firebase_uid=firebase_uid,
-            item_name=new_item.item_name,
-            category=new_item.category,
-            quantity=float(new_item.quantity),
-            unit=new_item.unit,
-            inventory_id=new_item.id
-        )
-        
-        logger.info(f"Created inventory item: {new_item.item_name} for user {firebase_uid}")
-        return new_item
+    try:
+        # Check if item already exists (active status, same name)
+        existing_item = db.query(Inventory).filter(
+            and_(
+                Inventory.firebase_uid == firebase_uid,
+                Inventory.item_name.ilike(item_data.item_name),  # Case-insensitive match
+                Inventory.status == ItemStatus.ACTIVE
+            )
+        ).first()
+
+        if existing_item:
+            # Update existing item - add quantities
+            existing_item.quantity += item_data.quantity
+
+            # Update expiry date if new one is provided and is sooner
+            if item_data.expiry_date:
+                if not existing_item.expiry_date or item_data.expiry_date < existing_item.expiry_date:
+                    existing_item.expiry_date = item_data.expiry_date
+
+            db.commit()
+            db.refresh(existing_item)
+
+            # Log this purchase for pattern analysis
+            try:
+                create_purchase_log(
+                    db=db,
+                    firebase_uid=firebase_uid,
+                    item_name=existing_item.item_name,
+                    category=existing_item.category,
+                    quantity=float(item_data.quantity),
+                    unit=existing_item.unit,
+                    inventory_id=existing_item.id
+                )
+            except Exception as e:
+                logger.error(f"Failed to create purchase log: {e}")
+                # Continue even if logging fails
+
+            logger.info(f"Updated inventory item: {existing_item.item_name} (new qty: {existing_item.quantity}{existing_item.unit}) for user {firebase_uid}")
+            return existing_item
+        else:
+            # Create new item
+            new_item = Inventory(
+                firebase_uid=firebase_uid,
+                **item_data.model_dump()
+            )
+
+            db.add(new_item)
+            db.commit()
+            db.refresh(new_item)
+
+            # Log this purchase for pattern analysis
+            try:
+                create_purchase_log(
+                    db=db,
+                    firebase_uid=firebase_uid,
+                    item_name=new_item.item_name,
+                    category=new_item.category,
+                    quantity=float(new_item.quantity),
+                    unit=new_item.unit,
+                    inventory_id=new_item.id
+                )
+            except Exception as e:
+                logger.error(f"Failed to create purchase log: {e}")
+                # Continue even if logging fails
+
+            logger.info(f"Created inventory item: {new_item.item_name} for user {firebase_uid}")
+            return new_item
+
+    except Exception as e:
+        logger.error(f"Error creating/updating inventory item: {e}")
+        db.rollback()
+        raise
 
 
 def get_user_inventory(

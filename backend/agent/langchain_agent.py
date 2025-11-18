@@ -448,31 +448,32 @@ async def process_message(firebase_uid: str, message: str, thread_id: str = "def
     Example:
         response = await process_message("user123", "I bought 2kg tomatoes and milk", "chat-1")
     """
+    db = None
     try:
         logger.info(f"Processing message for {firebase_uid}: {message}")
-        
+
         # Get database session
         db = next(get_db())
-        
+
         # Create agent with bound context
         agent = create_agent(firebase_uid, db)
-        
+
         # Invoke agent
         config = {
             "configurable": {
                 "thread_id": thread_id
             }
         }
-        
+
         response = agent.invoke(
             {"messages": [("user", message)]},
             config=config
         )
-        
+
         # Extract final response
         messages = response.get("messages", [])
         logger.info(f"📨 Agent returned {len(messages)} messages")
-        
+
         if messages:
             final_message = messages[-1]
             logger.info(f"📨 Final message type: {type(final_message).__name__}")
@@ -480,12 +481,20 @@ async def process_message(firebase_uid: str, message: str, thread_id: str = "def
                 logger.info(f"📨 Final response: {final_message.content[:200]}...")
                 return final_message.content
             return str(final_message)
-        
+
         return "I'm sorry, I couldn't process that request. Please try again."
-        
+
     except Exception as e:
         logger.error(f"Error processing message: {e}", exc_info=True)
         return f"❌ Sorry, I encountered an error: {str(e)}"
+    finally:
+        # Always close the database session
+        if db is not None:
+            try:
+                db.close()
+                logger.debug("Database session closed successfully")
+            except Exception as e:
+                logger.error(f"Error closing database session: {e}")
 
 
 # Synchronous wrapper for non-async contexts
