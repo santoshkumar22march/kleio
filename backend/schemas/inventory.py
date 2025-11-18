@@ -4,7 +4,7 @@ Pydantic schemas for Inventory model validation
 
 from pydantic import BaseModel, Field, field_validator
 from typing import Optional, List
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 
@@ -14,15 +14,48 @@ class InventoryCreate(BaseModel):
     category: str = Field(..., min_length=1, max_length=50, description="Category (vegetables, fruits, etc.)")
     quantity: Decimal = Field(..., gt=0, decimal_places=2, description="Quantity amount")
     unit: str = Field(..., min_length=1, max_length=20, description="Unit (kg, liters, pieces, etc.)")
-    estimated_shelf_life_days: Optional[int] = Field(default=None, description="Estimated shelf life in days")
+    estimated_shelf_life_days: Optional[int] = Field(default=None, ge=1, le=3650, description="Estimated shelf life in days (1-3650)")
     expiry_date: Optional[date] = Field(default=None, description="Expiry date (optional)")
     photo_url: Optional[str] = Field(default=None, max_length=255)
-    
+
     @field_validator('item_name', 'category', 'unit')
     @classmethod
     def strip_whitespace(cls, v: str) -> str:
-        """Remove leading/trailing whitespace"""
-        return v.strip()
+        """Remove leading/trailing whitespace and validate not empty"""
+        v = v.strip()
+        if not v:
+            raise ValueError("Field cannot be empty or only whitespace")
+        return v
+
+    @field_validator('item_name')
+    @classmethod
+    def validate_item_name(cls, v: str) -> str:
+        """Validate item name contains valid characters"""
+        if len(v) < 2:
+            raise ValueError("Item name must be at least 2 characters")
+        # Check for only special characters
+        if not any(c.isalnum() for c in v):
+            raise ValueError("Item name must contain at least one alphanumeric character")
+        return v
+
+    @field_validator('expiry_date')
+    @classmethod
+    def validate_expiry_date(cls, v: Optional[date]) -> Optional[date]:
+        """Validate expiry date is not too far in the past"""
+        if v is not None:
+            # Allow dates up to 7 days in the past (for items just expired)
+            min_date = date.today() - timedelta(days=7)
+            if v < min_date:
+                raise ValueError(f"Expiry date cannot be more than 7 days in the past (minimum: {min_date})")
+        return v
+
+    @field_validator('quantity')
+    @classmethod
+    def validate_quantity(cls, v: Decimal) -> Decimal:
+        """Validate quantity is reasonable"""
+        if v > 10000:
+            raise ValueError("Quantity seems unreasonably large (maximum: 10000)")
+        return v
     
     class Config:
         json_schema_extra = {

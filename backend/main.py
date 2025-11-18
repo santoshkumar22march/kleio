@@ -9,8 +9,10 @@ Architecture: Firebase Auth + PostgreSQL (Option 1)
 - Gemini AI: Recipes and photo detection (Phase 2)
 """
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager
 import logging
 import sys
@@ -128,15 +130,46 @@ app.include_router(shopping.router)
 app.include_router(chat.router)
 
 
+# Validation error handler
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    """Handle Pydantic validation errors with detailed messages"""
+    logger.warning(f"Validation error on {request.url.path}: {exc.errors()}")
+
+    # Format validation errors for user-friendly response
+    errors = []
+    for error in exc.errors():
+        field = " -> ".join(str(loc) for loc in error["loc"] if loc != "body")
+        errors.append({
+            "field": field,
+            "message": error["msg"],
+            "type": error["type"]
+        })
+
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content={
+            "error": "Validation Error",
+            "detail": "Invalid input data",
+            "errors": errors
+        }
+    )
+
+
 # Global exception handler
 @app.exception_handler(Exception)
-async def global_exception_handler(request, exc):
-    # Handle unexpected errors
-    logger.error(f"Unhandled error: {exc}", exc_info=True)
-    return {
-        "error": "Internal server error",
-        "detail": str(exc) if settings.debug else "An unexpected error occurred"
-    }
+async def global_exception_handler(request: Request, exc: Exception):
+    """Handle unexpected errors"""
+    logger.error(f"Unhandled error on {request.url.path}: {exc}", exc_info=True)
+
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "error": "Internal Server Error",
+            "detail": str(exc) if settings.debug else "An unexpected error occurred. Please try again later.",
+            "path": request.url.path
+        }
+    )
 
 
 if __name__ == "__main__":
